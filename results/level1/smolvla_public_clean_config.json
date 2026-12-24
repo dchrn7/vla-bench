@@ -1,0 +1,11 @@
+{
+ "policy": "HuggingFaceVLA/smolvla_libero",
+ "env_type": "libero_plus",
+ "suite": "libero_spatial",
+ "seed": 1000,
+ "batch": 8,
+ "subset": "/home/drisschraibi/vla-bench/configs/spatial_subset.json",
+ "use_amp": false,
+ "videos": "fail",
+ "clean_instructions": true
+}

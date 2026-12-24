@@ -18,6 +18,8 @@ Variables d'environnement :
     VLA_SUBSET  JSON du sous-ensemble (défaut : configs/spatial_subset.json du dépôt)
     VLA_BATCH   nombre de variantes par lot (défaut : 16)
     VLA_LIMIT   ne traiter que les N premières variantes restantes (tests)
+    VLA_SMOKE   1 : test rapide représentatif, une variante par catégorie (à combiner avec
+                --eval.max_episode_steps=20 et un VLA_OUT à part)
     VLA_CLEAN_INSTR  1 : remplace l'instruction par celle de la tâche de base LIBERO (sans le suffixe
                 technique « table 13 », « view 0 0 100 … » que LIBERO-Plus tire du nom de fichier) ;
                 la catégorie Language garde ses reformulations. Défaut 0 : comportement de LeRobot.
@@ -167,6 +169,14 @@ def main(cfg: EvalPipelineConfig):
     meta = {v["task_id"]: v for v in subset["variants"]}
     done = _done_ids(episodes_path)
     todo = [t for t in subset["task_ids"] if t not in done]
+    if os.environ.get("VLA_SMOKE", "0") == "1":  # une variante par catégorie, pour toucher chaque code de perturbation
+        seen, smoke = set(), []
+        for t in todo:
+            c = meta[t]["category"]
+            if c not in seen:
+                seen.add(c)
+                smoke.append(t)
+        todo = smoke
     if limit is not None:
         todo = todo[:limit]
     logging.info(f"{len(done)} variantes déjà faites, {len(todo)} à faire, lots de {batch}")
