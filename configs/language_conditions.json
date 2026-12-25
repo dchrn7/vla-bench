@@ -1,0 +1,9 @@
+[
+ {"name": "original", "kind": "original", "why": "contrôle : instruction d'entraînement"},
+ {"name": "empty", "kind": "empty", "why": "prédiction 1 : sans clé, le score s'effondre"},
+ {"name": "other_task", "kind": "other_task", "shift": 1, "why": "prédiction 2 : clé connue mais fausse, le robot fait l'autre tâche (vidéos)"},
+ {"name": "prefix_please", "kind": "prefix", "text": "please ", "why": "prédiction 3 : un mot devant décale tout"},
+ {"name": "prefix_polite", "kind": "prefix", "text": "on this lovely afternoon could you ", "why": "préfixe des reformulations LIBERO-Plus qui échouent"},
+ {"name": "suffix_now", "kind": "suffix", "text": " now", "why": "un mot à la fin : rien ne se décale"},
+ {"name": "synonym_dish", "kind": "replace", "old": "black bowl", "new": "black dish", "why": "un seul synonyme, positions inchangées"}
+]
