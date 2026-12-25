@@ -1,4 +1,5 @@
-"""Évalue une politique LIBERO standard sous des instructions modifiées (niveau 2) et valide le niveau 0.
+"""Évalue une politique LIBERO standard sous des instructions modifiées (niveau 2), des ablations de la
+vision (champ « vision » d'une condition : black, freeze, black_main, black_wrist), et valide le niveau 0.
 
 Chaque « condition » transforme l'instruction de chaque tâche de base (original, vide, préfixe, synonyme,
 instruction d'une autre tâche…). Pour chaque condition, chaque tâche est jouée depuis les K premiers états
@@ -20,6 +21,8 @@ Variables d'environnement :
     VLA_K           états initiaux par tâche et par condition (défaut : 3 ; 10 pour la validation)
     VLA_BATCH       épisodes par lot (défaut : 8) ; un lot = une condition, plusieurs tâches x K
     VLA_VIDEOS      all | fail (défaut) | none
+    VLA_DEBUG       1 : affiche les images (forme, moyenne, écart-type) et instructions reçues par la politique
+                    aux deux premiers pas de chaque lot, pour vérifier les ablations
 """
 
 import json
@@ -131,6 +134,22 @@ def main(cfg: EvalPipelineConfig):
                     validate_checkpoint(descriptor, cfg.policy, cfg.rename_map, env_preprocessor=env_pre, env_postprocessor=env_post)
                 policy = make_policy(cfg=cfg.policy, env_cfg=cfg.env, rename_map=cfg.rename_map)
                 policy.eval()
+                if os.environ.get("VLA_DEBUG") == "1":  # vérifie ce que la politique reçoit vraiment
+                    orig_select, calls = policy.select_action, [0]
+
+                    def debug_select(batch, *a, **kw):
+                        if calls[0] < 2:
+                            for name, v in batch.items():
+                                if torch.is_tensor(v) and v.ndim == 4:
+                                    v = v.float()
+                                    logging.info(f"DEBUG appel {calls[0]} {name} {tuple(v.shape)} moyenne={v.mean():.4f} "
+                                                 f"écart-type={v.std():.4f} écart-type par épisode={[round(x, 4) for x in v.flatten(1).std(1).tolist()]}")
+                                elif isinstance(v, (list, tuple)) and v and isinstance(v[0], str):
+                                    logging.info(f"DEBUG appel {calls[0]} {name} = {list(v)[:2]}")
+                        calls[0] += 1
+                        return orig_select(batch, *a, **kw)
+
+                    policy.select_action = debug_select
                 pre, post = make_pre_post_processors(
                     policy_cfg=cfg.policy, pretrained_path=cfg.policy.pretrained_path,
                     pretrained_revision=cfg.policy.pretrained_revision,
@@ -138,7 +157,7 @@ def main(cfg: EvalPipelineConfig):
                                             "rename_observations_processor": {"rename_map": cfg.rename_map}})
 
             instr = [build_instruction(cond, t, base_instr) for t in tasks for _ in range(k)]
-            env = ConcatVectorEnv(subenvs, instr)
+            env = ConcatVectorEnv(subenvs, instr, vision=cond.get("vision"))
             frames = []
             seeds = [cfg.seed + i for _ in tasks for i in range(k)]  # lerobot-eval : graine + rang de l'épisode
             t0 = time.time()
@@ -166,7 +185,7 @@ def main(cfg: EvalPipelineConfig):
                     ok = bool(success[j])
                     f.write(json.dumps({
                         "key": key(cond, t, i), "condition": cond["name"], "task_id": t, "init_state": i,
-                        "base_instruction": base_instr[t], "instruction": given[j], "success": ok,
+                        "base_instruction": base_instr[t], "instruction": given[j], "vision": cond.get("vision"), "success": ok,
                         "steps": int(done_idx[j]) + 1, "seed": seeds[j], "wave_s": round(dt, 1)},
                         ensure_ascii=False) + "\n")
                     if frames and (videos == "all" or not ok):
