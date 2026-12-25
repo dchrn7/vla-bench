@@ -1,9 +1,91 @@
 [
- {"name": "original", "kind": "original", "why": "contrôle : instruction d'entraînement"},
- {"name": "empty", "kind": "empty", "why": "prédiction 1 : sans clé, le score s'effondre"},
- {"name": "other_task", "kind": "other_task", "shift": 1, "why": "prédiction 2 : clé connue mais fausse, le robot fait l'autre tâche (vidéos)"},
- {"name": "prefix_please", "kind": "prefix", "text": "please ", "why": "prédiction 3 : un mot devant décale tout"},
- {"name": "prefix_polite", "kind": "prefix", "text": "on this lovely afternoon could you ", "why": "préfixe des reformulations LIBERO-Plus qui échouent"},
- {"name": "suffix_now", "kind": "suffix", "text": " now", "why": "un mot à la fin : rien ne se décale"},
- {"name": "synonym_dish", "kind": "replace", "old": "black bowl", "new": "black dish", "why": "un seul synonyme, positions inchangées"}
+ {
+  "name": "original",
+  "kind": "original",
+  "why": "contrôle : instruction d'entraînement"
+ },
+ {
+  "name": "empty",
+  "kind": "empty",
+  "why": "prédiction 1 : sans clé, le score s'effondre"
+ },
+ {
+  "name": "other_task",
+  "kind": "other_task",
+  "shift": 1,
+  "why": "prédiction 2 : clé connue mais fausse, le robot fait l'autre tâche (vidéos)"
+ },
+ {
+  "name": "prefix_please",
+  "kind": "prefix",
+  "text": "please ",
+  "why": "prédiction 3 : un mot devant décale tout"
+ },
+ {
+  "name": "prefix_polite",
+  "kind": "prefix",
+  "text": "on this lovely afternoon could you ",
+  "why": "préfixe des reformulations LIBERO-Plus qui échouent"
+ },
+ {
+  "name": "suffix_now",
+  "kind": "suffix",
+  "text": " now",
+  "why": "un mot à la fin : rien ne se décale"
+ },
+ {
+  "name": "synonym_dish",
+  "kind": "replace",
+  "old": "black bowl",
+  "new": "black dish",
+  "why": "un seul synonyme, positions inchangées"
+ },
+ {
+  "name": "vision_black",
+  "kind": "original",
+  "vision": "black",
+  "why": "H0c : sans image, reste-t-il une trajectoire récitée ?"
+ },
+ {
+  "name": "vision_freeze",
+  "kind": "original",
+  "vision": "freeze",
+  "why": "H0c : la première image seulement, la politique tourne-t-elle en boucle ouverte ?"
+ },
+ {
+  "name": "vision_black_main",
+  "kind": "original",
+  "vision": "black_main",
+  "why": "caméra principale masquée, poignet conservé (3rd-black de LIBERO-Plus)"
+ },
+ {
+  "name": "vision_black_wrist",
+  "kind": "original",
+  "vision": "black_wrist",
+  "why": "caméra du poignet masquée, principale conservée"
+ },
+ {
+  "name": "prefix_space1",
+  "kind": "prefix",
+  "text": " ",
+  "why": "même longueur, seul le premier token change (pick -> Ġpick) : identité contre position"
+ },
+ {
+  "name": "prefix_spaces",
+  "kind": "prefix",
+  "text": "  ",
+  "why": "décalage sans sens : deux espaces devant (vérifier qu'ils donnent bien des tokens)"
+ },
+ {
+  "name": "prefix_the",
+  "kind": "prefix",
+  "text": "the ",
+  "why": "un mot très courant, presque vide de sens : position contre contenu"
+ },
+ {
+  "name": "prefix_3",
+  "kind": "prefix",
+  "text": "could you please ",
+  "why": "courbe longueur du préfixe : environ 3 tokens (please ~1, polite ~7)"
+ }
 ]

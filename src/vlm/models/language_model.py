@@ -113,7 +113,7 @@ class RotaryEmbedding(nn.Module):
 
         TODO 1 — Scale down the stored frequencies proportionally if the
                  sequence is longer than the precomputed maximum length.
-
+        
         TODO 2 — Flatten position_ids to a 1-D vector, then use unsqueeze
                  to broadcast it against inv_freq so you get one frequency
                  per (position, dimension) pair.
@@ -170,17 +170,15 @@ class LMAttention(nn.Module):
 
         assert self.n_heads % self.n_kv_heads == 0
 
-        # self.n_kv_groups = ...   # query heads per KV head (n_heads // n_kv_heads)
-        # self.head_dim = ...      # embedding dimension per attention head
-        # self.q_proj = ...        # Linear: hidden_dim → n_heads × head_dim (no bias)
-        # self.k_proj = ...        # Linear: hidden_dim → n_kv_heads × head_dim (no bias)
-        # self.v_proj = ...        # Linear: same output shape as k_proj (no bias)
-        # self.out_proj = ...      # Linear: hidden_dim → hidden_dim (no bias)
-        # self.attn_dropout = ...  # Dropout on attention weights
-        # self.resid_dropout = ... # Dropout on the output
-        # self.sdpa = ...          # True if F.scaled_dot_product_attention is available
-
-        raise NotImplementedError
+        self.n_kv_groups = self.n_heads // self.n_kv_heads   # query heads per KV head (n_heads // n_kv_heads)
+        self.head_dim = self.hidden_dim // self.n_heads      # embedding dimension per attention head
+        self.q_proj = nn.Linear(cfg.hidden_dim , cfg.hidden_dim,          bias=False)        # Linear: hidden_dim → n_heads × head_dim (no bias)
+        self.k_proj = nn.Linear(cfg.hidden_dim, cfg.n_kv_heads * self.head_dim,          bias=False)        # Linear: hidden_dim → n_kv_heads × head_dim (no bias)
+        self.v_proj = nn.Linear(cfg.hidden_dim, cfg.n_kv_heads * self.head_dim,          bias=False)        # Linear: same output shape as k_proj (no bias)
+        self.out_proj = nn.Linear(cfg.hidden_dim, cfg.hidden_dim,          bias=False)      # Linear: hidden_dim → hidden_dim (no bias)
+        self.attn_dropout = nn.Dropout(cfg.dropout )  # Dropout on attention weights
+        self.resid_dropout = nn.Dropout(cfg.dropout) # Dropout on the output
+        self.sdpa = hasattr(F, "scaled_dot_product_attention")             # True if F.scaled_dot_product_attention is available
 
     def forward(self, x, cos, sin, attention_mask=None, block_kv_cache=None):
         """
@@ -198,7 +196,7 @@ class LMAttention(nn.Module):
                  (n_kv_heads, head_dim), then transpose to put heads first.
                  q:   [B, n_heads,    T_curr, head_dim]
                  k,v: [B, n_kv_heads, T_curr, head_dim]
-
+        # [B, n_heads, T_curr, head_dim]
         TODO 2 — Apply the rotary positional embeddings to queries and keys.
 
         TODO 3 — On the first (prefill) call initialize the cache with the
@@ -225,6 +223,7 @@ class LMAttention(nn.Module):
                  into the channel dimension with view. Apply out_proj and
                  resid_dropout, and return together with the updated cache.
         """
+        x = x.view(B, T_curr, self.n_heads, self.head_dim).transpose(1, 2)
         raise NotImplementedError
 
 

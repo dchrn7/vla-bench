@@ -89,8 +89,13 @@ class ConcatVectorEnv(gym.vector.VectorEnv):
     rend la concaténation sûre pour rollout().
     """
 
-    def __init__(self, envs, instructions=None):
+    def __init__(self, envs, instructions=None, vision=None):
         self.envs = list(envs)
+        # Ablation de la vision appliquée aux observations données à la politique (pas aux vidéos) :
+        # None | "black" (toutes les caméras noires) | "freeze" (première image figée)
+        # | "black_main" (caméra principale noire) | "black_wrist" (caméra du poignet noire)
+        self.vision = vision
+        self._first = None
         self.instructions = instructions  # par variante : instruction de remplacement, ou None pour garder la sienne
         self.sizes = [e.num_envs for e in self.envs]
         self.num_envs = sum(self.sizes)
@@ -108,18 +113,40 @@ class ConcatVectorEnv(gym.vector.VectorEnv):
             i += n
         return out
 
+    def _ablate(self, obs, first=False):
+        if self.vision is None:
+            return obs
+        keys = [k for k, v in obs.items() if isinstance(v, np.ndarray) and v.dtype == np.uint8 and v.ndim == 4]
+        if not keys:
+            raise ValueError("aucune image dans les observations : ablation de la vision impossible")
+        if self.vision == "freeze":
+            if first:
+                self._first = {k: obs[k].copy() for k in keys}
+            for k in keys:
+                obs[k] = self._first[k].copy()
+            return obs
+        wrist = lambda k: k.endswith("image2") or "wrist" in k or "eye_in_hand" in k
+        targets = {"black": keys, "black_main": [k for k in keys if not wrist(k)],
+                   "black_wrist": [k for k in keys if wrist(k)]}[self.vision]
+        if not targets:
+            raise ValueError(f"ablation {self.vision} : aucune caméra visée parmi {keys}")
+        for k in targets:
+            obs[k] = np.zeros_like(obs[k])
+        return obs
+
     def reset(self, *, seed=None, options=None):
         if isinstance(seed, int):
             seed = [seed + i for i in range(self.num_envs)]
         seeds = self._split(list(seed)) if seed is not None else [None] * len(self.envs)
         results = [e.reset(seed=s, options=options) for e, s in zip(self.envs, seeds)]
-        return _cat([r[0] for r in results], self.sizes), _cat([r[1] for r in results], self.sizes)
+        obs = self._ablate(_cat([r[0] for r in results], self.sizes), first=True)
+        return obs, _cat([r[1] for r in results], self.sizes)
 
     def step(self, actions):
         results = [e.step(a) for e, a in zip(self.envs, self._split(np.asarray(actions)))]
         obs, rew, term, trunc, info = zip(*results)
         return (
-            _cat(list(obs), self.sizes),
+            self._ablate(_cat(list(obs), self.sizes)),
             np.concatenate(rew),
             np.concatenate(term),
             np.concatenate(trunc),
