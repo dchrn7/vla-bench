@@ -1,0 +1,31 @@
+{
+ "policy": "HuggingFaceVLA/smolvla_libero",
+ "gpu": "NVIDIA L4",
+ "torch": "2.15.0+cu132",
+ "params_M": 605,
+ "dtypes": {
+  "torch.bfloat16": 600902304,
+  "torch.float32": 4031872
+ },
+ "use_amp": false,
+ "chunk_size": 50,
+ "batch": 1,
+ "warmup": 10,
+ "inference": {
+  "n": 100,
+  "p50_ms": 698.2,
+  "p95_ms": 709.0,
+  "mean_ms": 698.8,
+  "min_ms": 683.0,
+  "max_ms": 738.2
+ },
+ "boucle": {
+  "n": 49,
+  "p50_ms": 749.0,
+  "p95_ms": 759.0,
+  "mean_ms": 748.4,
+  "min_ms": 733.1,
+  "max_ms": 763.1
+ },
+ "actions_par_chunk_pour_20Hz": 15
+}

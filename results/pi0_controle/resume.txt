@@ -1,0 +1,14 @@
+LATENCE (lot de 1)
+  smolvla_public   inférence p50 698.2 ms, p95 709.0 ms ; boucle p50 749.0 ms ; 605 M param. ; actions par chunk pour 20 Hz : 15 ; NVIDIA L4
+  pi0              inférence p50 376.0 ms, p95 379.3 ms ; boucle p50 418.8 ms ; 4028 M param. ; actions par chunk pour 20 Hz : 8 ; NVIDIA L4
+
+PI0 niveau 0 : 17/30 = 57 % [39-73]
+
+PI0 niveau 1, avec suffixes
+  Catégorie                  n   nous   IC 95 %   LIBERO-Plus
+  Camera Viewpoints         25   84 %  [65-94]      17.8 %  HORS intervalle
+  Robot Initial States      25   32 %  [17-52]      6.6 %  HORS intervalle
+  Language Instructions     25   24 %  [11-43]      58.8 %  HORS intervalle
+  Light Conditions          25   76 %  [57-89]      89.7 %  HORS intervalle
+  Background Textures       25   68 %  [48-83]      90.7 %  HORS intervalle
+  Objects Layout            25   64 %  [45-80]      89.1 %  HORS intervalle

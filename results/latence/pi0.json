@@ -1,0 +1,31 @@
+{
+ "policy": "lerobot/pi0_libero_finetuned_v044",
+ "gpu": "NVIDIA L4",
+ "torch": "2.15.0+cu132",
+ "params_M": 4028,
+ "dtypes": {
+  "torch.bfloat16": 3609853952,
+  "torch.float32": 418165520
+ },
+ "use_amp": false,
+ "chunk_size": 50,
+ "batch": 1,
+ "warmup": 10,
+ "inference": {
+  "n": 100,
+  "p50_ms": 376.0,
+  "p95_ms": 379.3,
+  "mean_ms": 376.0,
+  "min_ms": 365.0,
+  "max_ms": 382.6
+ },
+ "boucle": {
+  "n": 49,
+  "p50_ms": 418.8,
+  "p95_ms": 426.6,
+  "mean_ms": 420.3,
+  "min_ms": 415.4,
+  "max_ms": 448.7
+ },
+ "actions_par_chunk_pour_20Hz": 8
+}
