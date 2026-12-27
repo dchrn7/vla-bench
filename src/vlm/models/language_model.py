@@ -52,6 +52,7 @@ class RMSNorm(nn.Module):
         # TODO: Compute the inverse RMS of x along the last dimension
         #       (keepdim=True), then scale x by it and the learned weight.
         out = x * torch.rsqrt(torch.mean(x**2) + self.rms_eps) * self.weight
+        return out 
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -126,7 +127,12 @@ class RotaryEmbedding(nn.Module):
         TODO 4 — Compute cosine and sine of the embeddings, scale each by
                  attn_scaling, and return both.
         """
-        raise NotImplementedError
+        inv_freq = self.inv_freq * (2 * self.max_position_embeddings // self.dim )
+        position_ids = (position_ids.flatten().unsqueeze(1)*inv_freq).reshape((B,T,self.dim//2))
+        freqs2 = torch.cat((position_ids , position_ids), dim=-1)
+        cosine = torch.cos(freqs2)*self.attn_scaling
+        sin = torch.sin(freqs2)*self.attn_scaling
+        raise cosine, sin
 
 
 def rotate_half(x: torch.Tensor) -> torch.Tensor:
@@ -223,8 +229,33 @@ class LMAttention(nn.Module):
                  into the channel dimension with view. Apply out_proj and
                  resid_dropout, and return together with the updated cache.
         """
-        x = x.view(B, T_curr, self.n_heads, self.head_dim).transpose(1, 2)
-        raise NotImplementedError
+        B, T_curr, hidden_dim = x.size()
+        most_neg = torch.finfo(x.dtype).min  
+        q = self.q_proj(x)
+        k = self.k_proj(x)
+        v = self.v_proj(x)
+        q = q.view(B, T_curr, self.n_heads, self.head_dim).transpose(1, 2)
+        k = k.view(B, T_curr, self.n_heads, self.head_dim).transpose(1, 2)
+        v = v.view(B, T_curr, self.n_heads, self.head_dim).transpose(1, 2)
+        q_e = RotaryEmbedding(q)
+        k_e = RotaryEmbedding(k)
+        if block_kv_cache = None : 
+            block_kv_cache = {'key': k_e, 'value': v} 
+        else : 
+            k_e = torch.cat((block_kv_cache['key'],k_e),dim=2)
+            v = torch.cat((block_kv_cache['value'],v),dim=2)
+        k_exp = repeat_interleave(k_e,self.n_kv_groups, dim=1)
+        v_exp = repeat_interleave(v,self.n_kv_groups, dim=1)
+        use_causal = (T_curr == T_kv) and (T_curr > 1) and (attn_mask is None)
+        if use_causal: 
+            scores = F.scaled_dot_product_attention(q,k,v,is_causal=True)
+        else:
+            attention_mask = (1-attention_mask) * most_neg
+            attention_mask = attention_mask.unsqueeze(1).unsqueeze(2)
+            scores = F.scaled_dot_product_attention(q,k,v,attention_mask)
+        scores = scores.transpose(1,2).contiguous().view(B,T_curr,self.hidden_dim)
+        scores = self.resid_dropout(self.out_proj(scores))
+        return scores
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -240,11 +271,9 @@ class LMMLP(nn.Module):
     def __init__(self, cfg):
         super().__init__()
 
-        # self.gate_proj = ...   # Linear: hidden_dim → inter_dim, no bias (gate branch)
-        # self.up_proj = ...     # Linear: hidden_dim → inter_dim, no bias (value branch)
-        # self.down_proj = ...   # Linear: inter_dim → hidden_dim, no bias
-
-        raise NotImplementedError
+        self.gate_proj = nn.Linear(cfg.hidden_dim,cfg.inter_dim,bias=False)   # Linear: hidden_dim → inter_dim, no bias (gate branch)
+        self.up_proj = nn.Linear(cfg.hidden_dim,cfg.inter_dim,bias=False)      # Linear: hidden_dim → inter_dim, no bias (value branch)
+        self.down_proj = nn.Linear(cfg.inter_dim,cfg.hidden_dim,bias=False)    # Linear: inter_dim → hidden_dim, no bias
 
     def forward(self, x):
         """
@@ -253,7 +282,7 @@ class LMMLP(nn.Module):
         TODO: Apply silu to the gate projection, multiply element-wise
               with the up projection, then project back down.
         """
-        raise NotImplementedError
+       return self.down_proj(F.silu(self.gate_proj(x))*self.up_proj(x))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -262,12 +291,10 @@ class LMBlock(nn.Module):
     def __init__(self, cfg):
         super().__init__()
 
-        # self.norm1 = ...   # RMSNorm applied before attention
-        # self.attn = ...    # the LMAttention sub-layer
-        # self.norm2 = ...   # RMSNorm applied before the MLP
-        # self.mlp = ...     # the LMMLP sub-layer
-
-        raise NotImplementedError
+        self.norm1 = RMSNorm(cfg)   # RMSNorm applied before attention
+        self.attn = LMAttention(cfg)    # the LMAttention sub-layer
+        self.norm2 = RMSNorm(cfg)    # RMSNorm applied before the MLP
+        self.mlp = LMLP(cfg)     # the LMMLP sub-layer
 
     def forward(self, x, cos, sin, attention_mask=None, block_kv_cache=None):
         """
@@ -284,8 +311,11 @@ class LMBlock(nn.Module):
         attention returns a (output, cache) tuple — unpack it.
         """
         # TODO: Two pre-norm residual sub-layers (attention, then MLP).
-        raise NotImplementedError
-
+        output, cache = self.attn(self.norm1(x))
+        x = x + output
+        x = x + self.mlp(self.norm2(x))
+        block_kv_cache = 
+        return x, 
 
 # ─────────────────────────────────────────────────────────────────────────────
 class LanguageModel(nn.Module):

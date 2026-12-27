@@ -189,9 +189,9 @@ class ViTBlock(nn.Module):
         super().__init__()
 
         self.ln1 = nn.LayerNorm(cfg.hidden_dim)  # LayerNorm applied before attention
-        self.attn = ViTAttention(self, cfg)  # the ViTAttention sub-layer
+        self.attn = ViTAttention(cfg)  # the ViTAttention sub-layer
         self.ln2 = nn.LayerNorm(cfg.hidden_dim)     # LayerNorm applied before the MLP
-        self.mlp = ViTMLP(self, cfg)    # the ViTMLP sub-layer
+        self.mlp = ViTMLP(cfg)    # the ViTMLP sub-layer
 
     def forward(self, x):
         """
@@ -214,9 +214,9 @@ class ViT(nn.Module):
         self.cfg = cfg
         self.cls_flag = cfg.cls_flag
 
-        self.patch_embedding = ViTPatchEmbeddings(self, cfg)  # the ViTPatchEmbeddings sub-module
+        self.patch_embedding = ViTPatchEmbeddings(cfg)  # the ViTPatchEmbeddings sub-module
         self.dropout = nn.Dropout(cfg.dropout)          # Dropout
-        self.blocks = ViTBlock(self, cfg)           # ModuleList of n_blocks ViTBlock layers
+        self.blocks = ViTBlock(cfg)           # ModuleList of n_blocks ViTBlock layers
         self.layer_norm = nn.LayerNorm(cfg.hidden_dim, eps=cfg.ln_eps)       # final LayerNorm (hidden_dim, eps=cfg.ln_eps)
         self.apply(self._init_weights)
 
