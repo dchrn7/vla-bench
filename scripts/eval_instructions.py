@@ -22,7 +22,8 @@ Variables d'environnement :
     VLA_BATCH       épisodes par lot (défaut : 8) ; un lot = une condition, plusieurs tâches x K
     VLA_VIDEOS      all | fail (défaut) | none
     VLA_DEBUG       1 : affiche les images (forme, moyenne, écart-type) et instructions reçues par la politique
-                    aux deux premiers pas de chaque lot, pour vérifier les ablations
+                    aux deux premiers pas du run, pour vérifier les ablations ; avec VLA_DEBUG_SENS=1, compare
+                    aussi l'action produite avec les vraies images et avec des images noires (même bruit)
 """
 
 import json
@@ -137,7 +138,21 @@ def main(cfg: EvalPipelineConfig):
                 if os.environ.get("VLA_DEBUG") == "1":  # vérifie ce que la politique reçoit vraiment
                     orig_select, calls = policy.select_action, [0]
 
+                    logging.info(f"DEBUG image_features du checkpoint : {list(getattr(policy.config, 'image_features', {}))}")
+
                     def debug_select(batch, *a, **kw):
+                        if calls[0] == 0 and os.environ.get("VLA_DEBUG_SENS") == "1":
+                            # Sensibilité aux images : même lot, même bruit, images réelles contre images noires.
+                            black = {k: (torch.zeros_like(v) if torch.is_tensor(v) and v.ndim == 4 else v) for k, v in batch.items()}
+                            outs = []
+                            for b in (batch, black):
+                                policy.reset()
+                                torch.manual_seed(0)
+                                outs.append(orig_select(b, *a, **kw).float())
+                            policy.reset()
+                            d = (outs[0] - outs[1]).abs()
+                            logging.info(f"DEBUG sensibilité : |action(images) - action(noir)| max={d.max():.4f} "
+                                         f"moyenne={d.mean():.4f} ; |action| moyenne={outs[0].abs().mean():.4f}")
                         if calls[0] < 2:
                             for name, v in batch.items():
                                 if torch.is_tensor(v) and v.ndim == 4:
