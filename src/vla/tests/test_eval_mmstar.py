@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from eval_mmstar import (
+from vla.precompute import (
     build_mmstar_prompt,
     extract_answer_letter,
     normalize_mmstar_question,

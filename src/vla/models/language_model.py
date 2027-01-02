@@ -37,7 +37,7 @@ class RMSNorm(nn.Module):
     def __init__(self, cfg):
         super().__init__()
 
-        self.weight = nn.Parameter(cfg.hidden_dim)    # learnable scale of shape [hidden_dim], initialized to
+        self.weight = nn.Parameter(torch.ones(cfg.hidden_dim))   # learnable scale of shape [hidden_dim], initialized to
         #                      # all ones (use nn.Parameter)
         self.rms_eps = cfg.rms_eps
 
@@ -51,7 +51,7 @@ class RMSNorm(nn.Module):
         """
         # TODO: Compute the inverse RMS of x along the last dimension
         #       (keepdim=True), then scale x by it and the learned weight.
-        out = x * torch.rsqrt(torch.mean(x**2) + self.rms_eps) * self.weight
+        out = x * torch.rsqrt(torch.mean(x**2,dim=-1,keepdim=True) + self.rms_eps) * self.weight
         return out 
 
 
@@ -107,7 +107,7 @@ class RotaryEmbedding(nn.Module):
     def forward(self, position_ids: torch.Tensor):
         """
         Args:
-            position_ids: [B, T]  integer positions, e.g. [[0,1,…,T-1]]
+         position_ids: [B, T]  integer positions, e.g. [[0,1,…,T-1]]
         Returns:
             cos: [B, T, dim]
             sin: [B, T, dim]
@@ -127,12 +127,15 @@ class RotaryEmbedding(nn.Module):
         TODO 4 — Compute cosine and sine of the embeddings, scale each by
                  attn_scaling, and return both.
         """
-        inv_freq = self.inv_freq * (2 * self.max_position_embeddings // self.dim )
+        B, T = position_ids.shape
+        inv_freq = self.inv_freq 
+        if T > self.max_position_embeddings:
+            inv_freq = self.inv_freq * (self.max_position_embeddings / T )
         position_ids = (position_ids.flatten().unsqueeze(1)*inv_freq).reshape((B,T,self.dim//2))
         freqs2 = torch.cat((position_ids , position_ids), dim=-1)
         cosine = torch.cos(freqs2)*self.attn_scaling
         sin = torch.sin(freqs2)*self.attn_scaling
-        raise cosine, sin
+        return cosine, sin
 
 
 def rotate_half(x: torch.Tensor) -> torch.Tensor:
@@ -230,32 +233,34 @@ class LMAttention(nn.Module):
                  resid_dropout, and return together with the updated cache.
         """
         B, T_curr, hidden_dim = x.size()
-        most_neg = torch.finfo(x.dtype).min  
         q = self.q_proj(x)
+        most_neg = torch.finfo(q.dtype).min  
         k = self.k_proj(x)
         v = self.v_proj(x)
         q = q.view(B, T_curr, self.n_heads, self.head_dim).transpose(1, 2)
-        k = k.view(B, T_curr, self.n_heads, self.head_dim).transpose(1, 2)
-        v = v.view(B, T_curr, self.n_heads, self.head_dim).transpose(1, 2)
-        q_e = RotaryEmbedding(q)
-        k_e = RotaryEmbedding(k)
-        if block_kv_cache = None : 
-            block_kv_cache = {'key': k_e, 'value': v} 
-        else : 
+        k = k.view(B, T_curr, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        v = v.view(B, T_curr, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        q_e, k_e = apply_rotary_pos_embd(q, k, cos, sin)
+        if block_kv_cache is not None: 
             k_e = torch.cat((block_kv_cache['key'],k_e),dim=2)
             v = torch.cat((block_kv_cache['value'],v),dim=2)
-        k_exp = repeat_interleave(k_e,self.n_kv_groups, dim=1)
-        v_exp = repeat_interleave(v,self.n_kv_groups, dim=1)
-        use_causal = (T_curr == T_kv) and (T_curr > 1) and (attn_mask is None)
-        if use_causal: 
-            scores = F.scaled_dot_product_attention(q,k,v,is_causal=True)
-        else:
-            attention_mask = (1-attention_mask) * most_neg
-            attention_mask = attention_mask.unsqueeze(1).unsqueeze(2)
-            scores = F.scaled_dot_product_attention(q,k,v,attention_mask)
+        block_kv_cache = {'key': k_e, 'value': v}
+        T_kv = k_e.size(2)
+
+        k_exp = torch.repeat_interleave(k_e,self.n_kv_groups, dim=1)
+        v_exp = torch.repeat_interleave(v,self.n_kv_groups, dim=1)
+        mask = None
+        use_causal = (T_curr == T_kv) and (T_curr > 1) and (attention_mask is None)
+        if attention_mask is not None:
+            mask = (1 - attention_mask.to(q.dtype)) * most_neg
+            mask = mask.unsqueeze(1).unsqueeze(2)
+            if T_curr >1:
+                futur = torch.ones(T_curr, T_kv, device=x.device).triu(1).bool()
+                mask = mask.masked_fill(futur, most_neg)
+                scores = F.scaled_dot_product_attention(q_e, k_exp, v_exp, attn_mask=mask, is_causal=use_causal)
         scores = scores.transpose(1,2).contiguous().view(B,T_curr,self.hidden_dim)
         scores = self.resid_dropout(self.out_proj(scores))
-        return scores
+        return scores, block_kv_cache
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -282,7 +287,7 @@ class LMMLP(nn.Module):
         TODO: Apply silu to the gate projection, multiply element-wise
               with the up projection, then project back down.
         """
-       return self.down_proj(F.silu(self.gate_proj(x))*self.up_proj(x))
+        return self.down_proj(F.silu(self.gate_proj(x))*self.up_proj(x))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -294,7 +299,7 @@ class LMBlock(nn.Module):
         self.norm1 = RMSNorm(cfg)   # RMSNorm applied before attention
         self.attn = LMAttention(cfg)    # the LMAttention sub-layer
         self.norm2 = RMSNorm(cfg)    # RMSNorm applied before the MLP
-        self.mlp = LMLP(cfg)     # the LMMLP sub-layer
+        self.mlp = LMMLP(cfg)     # the LMMLP sub-layer
 
     def forward(self, x, cos, sin, attention_mask=None, block_kv_cache=None):
         """
@@ -311,11 +316,10 @@ class LMBlock(nn.Module):
         attention returns a (output, cache) tuple — unpack it.
         """
         # TODO: Two pre-norm residual sub-layers (attention, then MLP).
-        output, cache = self.attn(self.norm1(x))
+        output, block_kv_cache = self.attn(self.norm1(x), cos, sin, attention_mask, block_kv_cache)
         x = x + output
         x = x + self.mlp(self.norm2(x))
-        block_kv_cache = 
-        return x, 
+        return x, block_kv_cache
 
 # ─────────────────────────────────────────────────────────────────────────────
 class LanguageModel(nn.Module):
@@ -332,15 +336,15 @@ class LanguageModel(nn.Module):
         self.cfg = cfg
         self.tie_weights = cfg.tie_weights
 
-        # self.token_embedding = ...  # Embedding table: vocab_size → hidden_dim
-        # self.rotary_embd = ...      # the RotaryEmbedding module
-        # self.blocks = ...           # ModuleList of n_blocks LMBlock layers
-        # self.norm = ...             # final RMSNorm
-        # self.head = ...             # Linear: hidden_dim → vocab_size (no bias)
+        self.token_embedding = nn.Embedding(cfg.vocab_size, cfg.hidden_dim)  # Embedding table: vocab_size → hidden_dim
+        self.rotary_embd = RotaryEmbedding(cfg)      # the RotaryEmbedding module
+        self.blocks = nn.ModuleList([LMBlock(cfg) for i in range(cfg.n_blocks)])           # ModuleList of n_blocks LMBlock layers
+        self.norm = RMSNorm(cfg)             # final RMSNorm
+        self.head = nn.Linear(cfg.hidden_dim,cfg.vocab_size,bias=False)             # Linear: hidden_dim → vocab_size (no bias)
 
         # If self.tie_weights, share the token embedding weights with the head
-
-        raise NotImplementedError
+        if self.tie_weights:
+            self.head.weight = self.token_embedding.weight
 
         self.apply(self._init_weights)
 
@@ -389,7 +393,14 @@ class LanguageModel(nn.Module):
 
         TODO 6: Return the hidden states and the updated KV cache.
         """
-        raise NotImplementedError
+        B,T,hidden_dim = x.size()
+        cos, sin = self.rotary_embd(torch.arange(start_pos, T+start_pos, device=x.device).expand(B,T))
+        if kv_cache is None: 
+            kv_cache = [None]*len(self.blocks)
+        for i in range(len(self.n_blocks)):
+            x, kv_cache[i] = self.blocks[i](x, cos, sin, attention_mask, kv_cache[i])
+        x = self.norm(x)
+        return x, kv_cache
 
     # ── Provided: greedy generation for the standalone LM ────────────────────
     @torch.inference_mode()

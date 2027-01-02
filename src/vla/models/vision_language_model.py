@@ -155,7 +155,18 @@ class VisionLanguageModel(nn.Module):
 
         TODO 7 — If no targets: return (hidden, None) for generation.
         """
-        raise NotImplementedError
+        token_embd = self.decoder.token_embedding(input_ids)
+        pre_process_image = self._process_images(pixel_values,device=input_ids.device)
+        visual_features = self.vision_encoder(pre_process_image)
+        image_embd = self.MP(visual_features) #[B, 64, 960]
+        vis_embedding = self._replace_img_tokens_with_embd(input_ids, token_embd, image_embd) # [B, T, D_lm] 
+        hidden, kv_cache = self.decoder(vis_embedding,attention_mask = attention_mask, kv_cache=None, start_pos=0)
+        if targets is not None:
+            logits = self.decoder.head(hidden)
+            logits, loss = F.cross_entropy(logits.reshape(-1,logits.size(-1)), targets.reshape(-1), ignore_index = -100)
+            return logits,loss
+        else : 
+            return hidden, None 
 
     # ── PROVIDED — autoregressive generation ─────────────────────────────────
     @torch.inference_mode()

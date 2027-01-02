@@ -53,10 +53,10 @@ class ViTPatchEmbeddings(nn.Module):
         self.hidden_dim = cfg.hidden_dim  # 768
 
         self.num_patches = (cfg.img_size // cfg.patch_size)**2          # total patches = (img_size // patch_size)²
-        self.conv = nn.Conv2d(cfg.in_channels,cfg.hidden_dim,cfg.patch_size,cfg.patch_size, padding="valid")              # Conv2d patch extractor: kernel_size and stride
+        self.conv = nn.Conv2d(3,cfg.hidden_dim,cfg.patch_size,cfg.patch_size, padding="valid")              # Conv2d patch extractor: kernel_size and stride
         #                                 # both equal to patch_size, in_channels=3,
         #                                 # out_channels=hidden_dim, padding="valid"
-        self.position_embedding = nn.Parameter(1, self.num_patches, self.hidden_dim)   # learnable nn.Parameter of shape
+        self.position_embedding = nn.Parameter(torch.zeros(1, self.num_patches, self.hidden_dim))  # learnable nn.Parameter of shape
         #                                 # [1, num_patches, hidden_dim]
 
     def forward(self, x):
@@ -120,7 +120,7 @@ class ViTAttention(nn.Module):
         #         qkv_proj, then split into three equal chunks along the
         #         last dimension.
         #         q, k, v each → [B, T, C]
-        q, k, v = self.qkv_proj(x)
+        q, k, v = self.qkv_proj(x).chunk(3, dim=-1)
         # TODO 2: Use view to introduce the head dimension, then transpose
         #         so heads come before the sequence.
         #         Each of q, k, v → [B, n_heads, T, head_dim]
@@ -140,17 +140,17 @@ class ViTAttention(nn.Module):
         if self.sdpa:
             scores = F.scaled_dot_product_attention(q,k,v,is_causal=False)
         else: 
-            scores = self.attn_dropout(q@k.T / torch.sqrt(self.head_dim))@v
+            scores = self.attn_dropout(torch.softmax(q@k.transpose(-2, -1) / torch.sqrt(self.head_dim),dim=-1))@v
         # TODO 4: Transpose the head and sequence dimensions back, call
         #         contiguous, then collapse the head dimension into the
         #         channel dimension with view.
         #         Apply out_proj then resid_dropout.
         #         Output: [B, T, C]
-        v = v.transpose(1,2)
-        v = v.contiguous().view(B,T,C)
-        v = self.out_proj(v)
-        v = self.resid_dropout(v)
-        return v 
+        scores = scores.transpose(1,2)
+        scores = scores.contiguous().view(B,T,C)
+        scores = self.out_proj(scores)
+        scores = self.resid_dropout(scores)
+        return scores 
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -163,10 +163,10 @@ class ViTMLP(nn.Module):
     def __init__(self, cfg):
         super().__init__()
 
-        self.activation_fn = F.gelu  # GELU activation (approximate='tanh')
+        self.activation_fn = nn.GELU(approximate='tanh')  # GELU activation (approximate='tanh')
         self.fc1 = nn.Linear(cfg.hidden_dim, cfg.inter_dim)              # Linear: hidden_dim → inter_dim
         self.fc2 = nn.Linear(cfg.inter_dim, cfg.hidden_dim)              # Linear: inter_dim → hidden_dim
-        self.dropout = nn.Dropout(cfg.Dropout)          # Dropout
+        self.dropout = nn.Dropout(cfg.dropout)          # Dropout
 
     def forward(self, x):
         """
@@ -188,9 +188,9 @@ class ViTBlock(nn.Module):
     def __init__(self, cfg):
         super().__init__()
 
-        self.ln1 = nn.LayerNorm(cfg.hidden_dim)  # LayerNorm applied before attention
+        self.ln1 = nn.LayerNorm(cfg.hidden_dim, eps=cfg.ln_eps) # LayerNorm applied before attention
         self.attn = ViTAttention(cfg)  # the ViTAttention sub-layer
-        self.ln2 = nn.LayerNorm(cfg.hidden_dim)     # LayerNorm applied before the MLP
+        self.ln2 = nn.LayerNorm(cfg.hidden_dim, eps=cfg.ln_eps)     # LayerNorm applied before the MLP
         self.mlp = ViTMLP(cfg)    # the ViTMLP sub-layer
 
     def forward(self, x):
@@ -216,7 +216,7 @@ class ViT(nn.Module):
 
         self.patch_embedding = ViTPatchEmbeddings(cfg)  # the ViTPatchEmbeddings sub-module
         self.dropout = nn.Dropout(cfg.dropout)          # Dropout
-        self.blocks = ViTBlock(cfg)           # ModuleList of n_blocks ViTBlock layers
+        self.blocks = nn.ModuleList([ ViTBlock(cfg) for i in range(cfg.n_blocks)])        # ModuleList of n_blocks ViTBlock layers
         self.layer_norm = nn.LayerNorm(cfg.hidden_dim, eps=cfg.ln_eps)       # final LayerNorm (hidden_dim, eps=cfg.ln_eps)
         self.apply(self._init_weights)
 
@@ -248,7 +248,8 @@ class ViT(nn.Module):
         """
         x = self.patch_embedding(x)
         x = self.dropout(x)
-        x = self.blocks(x)
+        for i in range(len(self.blocks)):
+            x = self.blocks[i](x)
         x = self.layer_norm(x)
         if self.cls_flag: 
             x = x[:,1:]
