@@ -1,7 +1,7 @@
 """What our VLM understood from the images and the instruction, for the action expert.
 
-The VLM is our own code (ViT, ModalityProjector, LanguageModel) with the published weights of SmolVLM2-500M, the VLM
-used by SmolVLA. Like SmolVLA, we keep the first 16 layers of the language model. It is frozen: never trained here.
+The VLM is our own code (ViT, ModalityProjector, LanguageModel) with the published weights of SmolVLM2-500M. We keep
+the first 16 layers of the language model. It is frozen: never trained here.
 
     [64 tokens, image 1][64 tokens, image 2][instruction]  →  16 layers  →  outputs [B, N, 960]
 """
@@ -80,15 +80,8 @@ class VLM(nn.Module):
 
 
 @torch.no_grad()
-def vlm_outputs(vlm, policy, batch):
-    """SmolVLA only prepares the images and the tokens here; our VLM reads them."""
-    images, _ = policy.prepare_images(batch)
-    tokens, mask = batch["observation.language.tokens"], batch["observation.language.attention_mask"]
+def vlm_outputs(vlm, images, tokens, mask):
+    """Run the VLM in fast bf16 mode → outputs [B, N, 960] and mask [B, N]."""
     with torch.autocast(tokens.device.type, dtype=torch.bfloat16):
         outputs, mask = vlm(images, tokens, mask)
     return outputs.float(), mask
-
-
-def robot_state(batch):
-    state = batch["observation.state"]
-    return (state[:, -1] if state.ndim > 2 else state).float()

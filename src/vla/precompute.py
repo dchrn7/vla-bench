@@ -1,7 +1,7 @@
-"""Passe les démonstrations une seule fois dans le VLM gelé et enregistre ses sorties.
+"""Run the demonstrations once through our frozen VLM and save its outputs.
 
-Le VLM ne change jamais : inutile de le recalculer à chaque passage. Entraîner l'expert devient rapide.
-Usage : python precompute.py <pretrained_model de SmolVLA> <dossier de sortie> [--un_sur 2] [--max 0]
+The VLM never changes, so there is no need to recompute it at every epoch. Training the expert becomes fast.
+Usage: python precompute.py <episodes.json> <output folder> [--every 2] [--max 0]
 """
 
 import argparse
@@ -10,55 +10,55 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from lerobot.configs.train import TrainPipelineConfig
-from lerobot.datasets.factory import make_dataset
-from lerobot.policies import make_pre_post_processors
-from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
-from lerobot.scripts.lerobot_train import _preprocess_dataset_batch
-from models.vlm_features import etat_robot, sorties_vlm
+from lerobot.datasets import LeRobotDataset, LeRobotDatasetMetadata
+from models.preprocess import Preprocessor
+from models.vlm_features import VLM, vlm_outputs
 
-N_TOKENS = 152  # 2 images x 64 + 24 pour la phrase
+DATASET, HORIZON = "lerobot/libero", 50
+N_TOKENS = 152  # 2 images x 64 + 24 for the instruction
 
 a = argparse.ArgumentParser()
-a.add_argument("modele")
-a.add_argument("sortie", type=Path)
-a.add_argument("--un_sur", type=int, default=2, help="garde une image sur ... (deux images voisines se ressemblent)")
-a.add_argument("--max", type=int, default=0, help="nombre maximal d'images, pour un essai")
+a.add_argument("episodes", type=Path, help="list of demonstrations to use")
+a.add_argument("output", type=Path)
+a.add_argument("--every", type=int, default=2, help="keep one frame out of ... (neighbouring frames look alike)")
+a.add_argument("--max", type=int, default=0, help="maximum number of frames, for a quick test")
 a.add_argument("--batch", type=int, default=64)
 a = a.parse_args()
 
-cfg = TrainPipelineConfig.from_pretrained(a.modele)  # mêmes démonstrations et mêmes réglages que SmolVLA
-donnees = make_dataset(cfg)
-policy = SmolVLAPolicy.from_pretrained(a.modele).eval()
-pre, _ = make_pre_post_processors(policy_cfg=policy.config, pretrained_path=a.modele)
-indices = list(range(0, len(donnees), a.un_sur))
+device = "cuda" if torch.cuda.is_available() else "cpu"
+fps = LeRobotDatasetMetadata(DATASET).fps
+dataset = LeRobotDataset(DATASET, episodes=json.loads(a.episodes.read_text()),
+                         delta_timestamps={"action": [i / fps for i in range(HORIZON)]})  # the next 50 actions
+stats = Preprocessor.stats_of(dataset)
+pre, vlm = Preprocessor(stats, device), VLM.from_smolvlm2(device)
+indices = list(range(0, len(dataset), a.every))
 if a.max:
     indices = indices[:: max(1, len(indices) // a.max)][: a.max]
 n = len(indices)
-a.sortie.mkdir(parents=True, exist_ok=True)
-formes = {"vlm": ((n, N_TOKENS, 960), np.float16), "masque": ((n, N_TOKENS), np.bool_), "etat": ((n, 8), np.float32),
-          "actions": ((n, 50, 7), np.float32), "valide": ((n, 50), np.bool_), "episode": ((n,), np.int64), "tache": ((n,), np.int64)}
-f = {k: np.lib.format.open_memmap(a.sortie / f"{k}.npy", mode="w+", dtype=d, shape=s) for k, (s, d) in formes.items()}
-lots = torch.utils.data.DataLoader(torch.utils.data.Subset(donnees, indices), batch_size=a.batch, num_workers=6)
-debut = 0
-for lot in lots:
-    fin = debut + len(lot["episode_index"])
-    f["episode"][debut:fin], f["tache"][debut:fin] = lot["episode_index"].reshape(-1), lot["task_index"].reshape(-1)
-    f["valide"][debut:fin] = ~lot["pad.time.action"].bool()
-    lot = _preprocess_dataset_batch(lot, donnees.meta.camera_keys, cfg.rename_map, pre)
-    v, m = sorties_vlm(policy, lot)
-    assert v.shape[1] <= N_TOKENS, f"phrase trop longue : {v.shape[1]} tokens"
-    f["vlm"][debut:fin] = 0
-    f["masque"][debut:fin] = False
-    f["vlm"][debut:fin, : v.shape[1]] = v.half().cpu().numpy()
-    f["masque"][debut:fin, : v.shape[1]] = m.cpu().numpy()
-    f["etat"][debut:fin] = etat_robot(lot).cpu().numpy()
-    f["actions"][debut:fin] = lot["action"].float().cpu().numpy()
-    if debut // 6400 != fin // 6400 or fin == n:
-        print(f"PRÉCALCUL {fin}/{n}", flush=True)
-    debut = fin
-assert debut == n and np.isfinite(f["vlm"][:: max(1, n // 200)]).all(), "sorties incomplètes ou infinies"
+a.output.mkdir(parents=True, exist_ok=True)
+shapes = {"vlm": ((n, N_TOKENS, 960), np.float16), "mask": ((n, N_TOKENS), np.bool_), "state": ((n, 8), np.float32),
+          "actions": ((n, HORIZON, 7), np.float32), "valid": ((n, HORIZON), np.bool_), "episode": ((n,), np.int64), "task": ((n,), np.int64)}
+f = {k: np.lib.format.open_memmap(a.output / f"{k}.npy", mode="w+", dtype=d, shape=s) for k, (s, d) in shapes.items()}
+batches = torch.utils.data.DataLoader(torch.utils.data.Subset(dataset, indices), batch_size=a.batch, num_workers=6)
+start = 0
+for batch in batches:
+    end = start + len(batch["episode_index"])
+    f["episode"][start:end], f["task"][start:end] = batch["episode_index"].reshape(-1), batch["task_index"].reshape(-1)
+    f["valid"][start:end] = ~batch["pad.time.action"].bool()
+    v, m = vlm_outputs(vlm, pre.images(batch), *pre.tokens(batch))
+    assert v.shape[1] <= N_TOKENS, f"instruction too long: {v.shape[1]} tokens"
+    f["vlm"][start:end] = 0
+    f["mask"][start:end] = False
+    f["vlm"][start:end, : v.shape[1]] = v.half().cpu().numpy()
+    f["mask"][start:end, : v.shape[1]] = m.cpu().numpy()
+    f["state"][start:end] = pre.state(batch).cpu().numpy()
+    f["actions"][start:end] = pre.normalize_actions(batch["action"]).cpu().numpy()
+    if start // 6400 != end // 6400 or end == n:
+        print(f"PRECOMPUTE {end}/{n}", flush=True)
+    start = end
+assert start == n and np.isfinite(f["vlm"][:: max(1, n // 200)]).all(), "incomplete or infinite outputs"
 for x in f.values():
     x.flush()
-(a.sortie / "fini.json").write_text(json.dumps({"n": n, "un_sur": a.un_sur, "modele": a.modele}))
-print(f"PRÉCALCUL TERMINÉ : {n} images, {sum(x.nbytes for x in f.values()) / 1e9:.1f} Go", flush=True)
+torch.save(stats, a.output / "stats.pt")
+(a.output / "done.json").write_text(json.dumps({"n": n, "every": a.every, "episodes": str(a.episodes)}))
+print(f"PRECOMPUTE DONE: {n} frames, {sum(x.nbytes for x in f.values()) / 1e9:.1f} GB", flush=True)
