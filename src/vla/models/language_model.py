@@ -397,7 +397,7 @@ class LanguageModel(nn.Module):
         cos, sin = self.rotary_embd(torch.arange(start_pos, T+start_pos, device=x.device).expand(B,T))
         if kv_cache is None: 
             kv_cache = [None]*len(self.blocks)
-        for i in range(len(self.n_blocks)):
+        for i in range(len(self.blocks)):
             x, kv_cache[i] = self.blocks[i](x, cos, sin, attention_mask, kv_cache[i])
         x = self.norm(x)
         return x, kv_cache
